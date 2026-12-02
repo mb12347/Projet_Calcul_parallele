@@ -19,7 +19,6 @@
 void produit_matrice_vecteur(double *x, double *y, int Nx, int Ny,
                              double dt, double dx, double dy, double D)
 {
-   int n = Nx*Ny;
    double cx = D*dt/(dx*dx);
    double cy = D*dt/(dy*dy);
    double c_diag = 1.0 + 2.0*cx + 2.0*cy;  /* coef_diag */
@@ -33,6 +32,13 @@ void produit_matrice_vecteur(double *x, double *y, int Nx, int Ny,
          if (j < Ny-1)   y[k] += -cy * x[k+Nx];     /* voisin haut */
       }
    }
+}
+
+/* Adaptateur pour bicgstab : on récupère les paramètres dans la structure */
+void matvec_schema(double *x, double *y, void *param)
+{
+   param_schema *p = (param_schema*) param;
+   produit_matrice_vecteur(x, y, p->Nx, p->Ny, p->dt, p->dx, p->dy, p->D);
 }
 
 /* Second membre du système linéaire à l'instant t = t^{n+1}.

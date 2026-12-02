@@ -1,11 +1,11 @@
 /* solveur.c
-   Résolution du système linéaire A u^{n+1} = b par BiCGStab.
-   Le produit matrice-vecteur est dans prod_matvec.c. */
+   Résolution d'un système linéaire A x = b par BiCGStab.
+   Le solveur ne connaît pas A : il reçoit une fonction qui calcule y = A x
+   (pointeur de fonction), ce qui permet de le tester sur n'importe quelle matrice. */
 
 #include <stdlib.h>
 #include <math.h>
 #include "solveur.h"
-#include "prod_matvec.h"
 
 
 /* Produit scalaire : (a, b) = somme pour k = 0..n-1 de a[k]*b[k] */
@@ -26,18 +26,24 @@ double norme(double *v, int n)
 
 
 /* BiCGStab pour A x = b.
-   Contrairement au gradient conjugué, marche aussi si A n'est pas symétrique
-   (utile pour les conditions de Robin entre sous-domaines, question 5).
-   Entrée : x = point de départ, b = second membre
+   Entrée : x = point de départ, b = second membre, n = taille du système
+            A = fonction qui calcule y = A x, param = ses paramètres (passés tels quels à A)
    Sortie : x = solution
    Retour : nombre d'itérations effectuées
-   Critère d'arrêt : ||s|| < eps ou ||r|| < eps (absolu) */
-int bicgstab(double *x, double *b, int Nx, int Ny,
-             double dt, double dx, double dy, double D,
+   Critère d'arrêt (relatif) : ||r|| < eps * ||b||
+   (indépendant de l'échelle du problème : multiplier b par 1000 ne change rien) */
+int bicgstab(double *x, double *b, int n, matvec_t A, void *param,
              double eps, int kmax)
 {
-   int n = Nx*Ny;
    int nb_iter = 0;
+
+   /* b = 0 : la solution est x = 0 (évite un seuil nul, jamais atteint) */
+   double norme_b = norme(b, n);
+   if (norme_b == 0.0) {
+      for (int i = 0; i < n; i++) x[i] = 0.0;
+      return 0;
+   }
+   double tol = eps * norme_b;   /* seuil absolu équivalent */
 
    double *r         = (double*) calloc(n, sizeof(double));
    double *r_chapeau = (double*) calloc(n, sizeof(double));
@@ -50,10 +56,16 @@ int bicgstab(double *x, double *b, int Nx, int Ny,
    double rho   = 1.0, rho0  = 1.0;
 
    /* r = b - A*x */
-   produit_matrice_vecteur(x, r, Nx, Ny, dt, dx, dy, D);
+   A(x, r, param);
    for (int i = 0; i < n; i++) {
       r[i]         = b[i] - r[i];
       r_chapeau[i] = r[i];
+   }
+
+   /* le point de départ est déjà solution (ex. : cas stationnaire convergé) */
+   if (norme(r, n) < tol) {
+      free(r); free(r_chapeau); free(p); free(v); free(s); free(l);
+      return 0;
    }
 
    for (int k = 0; k < kmax; k++) {
@@ -68,7 +80,7 @@ int bicgstab(double *x, double *b, int Nx, int Ny,
          p[i] = r[i] + beta * (p[i] - omega * v[i]);
 
       /* v = A*p */
-      produit_matrice_vecteur(p, v, Nx, Ny, dt, dx, dy, D);
+      A(p, v, param);
 
       double denom = produit_scalaire(r_chapeau, v, n);
       if (fabs(denom) < 1e-20) break;
@@ -78,17 +90,23 @@ int bicgstab(double *x, double *b, int Nx, int Ny,
       for (int i = 0; i < n; i++)
          s[i] = r[i] - alpha * v[i];
 
-      if (norme(s, n) < eps) {
+      if (norme(s, n) < tol) {
          for (int i = 0; i < n; i++)
             x[i] += alpha * p[i];
          break;
       }
 
       /* l = A*s */
-      produit_matrice_vecteur(s, l, Nx, Ny, dt, dx, dy, D);
+      A(s, l, param);
 
       double l_l = produit_scalaire(l, l, n);
-      if (fabs(l_l) < 1e-20) break;
+      /* A s nul : on ne peut pas calculer omega, mais il faut quand même
+         garder le demi-pas x + alpha p (dont le résidu est s) avant de sortir */
+      if (l_l == 0.0) {
+         for (int i = 0; i < n; i++)
+            x[i] += alpha * p[i];
+         break;
+      }
 
       omega = produit_scalaire(l, s, n) / l_l;
 
@@ -97,7 +115,7 @@ int bicgstab(double *x, double *b, int Nx, int Ny,
          r[i]  = s[i] - omega * l[i];
       }
 
-      if (norme(r, n) < eps) break;
+      if (norme(r, n) < tol) break;
 
       rho0 = rho;
    }
